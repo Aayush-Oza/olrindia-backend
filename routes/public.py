@@ -32,6 +32,7 @@ CATEGORY_ICONS = {
     'Machineries':                        'noto:wrench',
     'Musical Instruments':                'noto:guitar',
     'Office and Business Essentials':     'noto:briefcase',
+    'Fitness Equipment':                   'noto:person-running',
 }
 
 # ── Plan rank map (higher = better plan) ─────────────────────────────────────
