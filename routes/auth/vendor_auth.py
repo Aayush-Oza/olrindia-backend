@@ -1,8 +1,10 @@
 # OLR India - Vendor Auth Routes
 
 import re
+import hmac
+import hashlib
 import bcrypt
-from flask import Blueprint, request, jsonify, make_response
+from flask import Blueprint, request, jsonify, make_response, current_app
 from flask_jwt_extended import jwt_required, get_jwt_identity, unset_jwt_cookies
 from datetime import datetime, timedelta
 from models.payment import VendorPayment
@@ -10,11 +12,12 @@ from utils.razorpay_helper import create_order, verify_signature, fetch_payment
 from extensions import db
 from models.vendor import (
     Vendor, VendorVerificationToken, VendorPasswordResetToken,
-    Product, PRODUCT_CATEGORIES, PLAN_LIMITS, ITEM_CONDITIONS
+    Product, PRODUCT_CATEGORIES, PLAN_LIMITS, ITEM_CONDITIONS,
+    CATEGORY_PRICING_FIELDS
 )
 from utils.email import send_verification_email, send_password_reset_email
 from utils.token import generate_tokens, generate_access_token, _is_mobile
-from utils.firebase_auth import verify_google_token
+from utils.firebase_auth import verify_google_token, sync_identity_to_conversations
 from utils.s3 import compress_and_upload, delete_from_s3
 from utils.sms import send_verification_sms
 from utils.fcm import send_chat_notification
@@ -22,10 +25,6 @@ from models.user import User
 from firebase_admin import auth as fb_auth
 from routes.public import clear_public_cache
 import utils.firebase_auth
-import hmac
-import hashlib
-from flask import Blueprint, request, jsonify, make_response, current_app
-from utils.firebase_auth import verify_google_token, sync_identity_to_conversations
 from utils.plan_expiry_job import check_single_vendor
 from extensions import limiter
 
@@ -83,6 +82,22 @@ def vendor_public_dict(vendor):
     }
 
 
+def _disallowed_rent_fields(category, values):
+    """
+    Returns the rent fields that were filled in but are NOT allowed for this
+    category, according to CATEGORY_PRICING_FIELDS (the single source of truth).
+    `values` is a dict like {"per_hour": ..., "per_km": ..., "per_day": ..., "per_month": ...}
+    """
+    allowed = CATEGORY_PRICING_FIELDS.get(category, ["per_day"])
+    return [f for f in ("per_hour", "per_km", "per_day", "per_month")
+            if values.get(f) and f not in allowed]
+
+
+def _disallowed_rates_message(category, bad_fields):
+    names = ", ".join(b.replace("per_", "per ") for b in bad_fields)
+    return f"{category} listings can't use these rates: {names}."
+
+
 # ── REGISTER ──────────────────────────────────────────────────────────────────
 @vendor_auth_bp.route("/register", methods=["POST"])
 @limiter.limit("5 per hour")
@@ -132,7 +147,7 @@ def register():
         db.session.flush()
 
         vendor.store_slug = vendor.generate_store_slug()
-        
+
         token_obj = VendorVerificationToken.generate(vendor.id)
         db.session.add(token_obj)
         db.session.commit()
@@ -471,7 +486,6 @@ def get_products():
 
 @vendor_auth_bp.route("/categories", methods=["GET"])
 def get_categories():
-    from models.vendor import CATEGORY_PRICING_FIELDS
     categories = {
         name: {
             "subcategories": subcats,
@@ -541,6 +555,17 @@ def add_product():
         return jsonify({"success": False, "message": "Invalid category."}), 400
     subcategory = request.form.get("subcategory", "").strip() or None
 
+    # ── Enforce the category's allowed rent rates (CATEGORY_PRICING_FIELDS) ──
+    if listing_type == "rent":
+        bad = _disallowed_rent_fields(category, {
+            "per_hour":  rent_per_hour_raw,
+            "per_km":    rent_per_km_raw,
+            "per_day":   rent_per_day_raw,
+            "per_month": rent_per_month_raw,
+        })
+        if bad:
+            return jsonify({"success": False, "message": _disallowed_rates_message(category, bad)}), 400
+
     # ── Location ──────────────────────────────────────────────────────────────
     pincode = request.form.get("pincode", "").strip() or None
     area    = request.form.get("area",    "").strip() or None
@@ -565,9 +590,6 @@ def add_product():
         latitude, longitude = pincode_to_latlong(pincode)
         if latitude is None:
             return jsonify({"success": False, "message": "Could not resolve location from pincode. Please try detecting your location instead."}), 400
-
-    # Fall back to vendor location fields if not provided
-    if not pincode: pincode = v.pincode
 
     # Fall back to vendor location fields if not provided
     if not pincode: pincode = v.pincode
@@ -631,7 +653,7 @@ def update_product(product_id):
     v = Vendor.query.get(vendor_id)
     suspended = check_suspended(v)
     if suspended: return suspended
-    data = request.get_json()
+    data = request.get_json() or {}
 
     def to_float_or_none(val):
         if val is None or val == '': return None
@@ -690,6 +712,17 @@ def update_product(product_id):
         if 'security_deposit' in data: p.security_deposit = to_float_or_none(data['security_deposit'])
         if not any([p.rent_per_hour, p.rent_per_km, p.rent_per_day, p.rent_per_month]):
             return jsonify({"success": False, "message": "At least one rent rate is required."}), 400
+
+        # ── Enforce the category's allowed rent rates (CATEGORY_PRICING_FIELDS) ──
+        bad = _disallowed_rent_fields(p.category, {
+            "per_hour":  p.rent_per_hour,
+            "per_km":    p.rent_per_km,
+            "per_day":   p.rent_per_day,
+            "per_month": p.rent_per_month,
+        })
+        if bad:
+            db.session.rollback()
+            return jsonify({"success": False, "message": _disallowed_rates_message(p.category, bad)}), 400
 
     elif listing_type == "sell":
         if 'selling_price' in data:
@@ -936,7 +969,7 @@ def verify_payment():
     plan_is_active = (
         v.subscription_expires_at is not None and
         v.subscription_expires_at > now and
-        current_plan not in ("free")
+        current_plan != "free"
     )
 
     if not plan_is_active:
@@ -1045,7 +1078,7 @@ def razorpay_webhook():
         plan_is_active = (
             v.subscription_expires_at is not None and
             v.subscription_expires_at > now and
-            current_plan not in ("free")
+            current_plan != "free"
         )
 
         if not plan_is_active:
