@@ -304,7 +304,6 @@ class Product(db.Model):
         "Machineries",
         "Musical Instruments",
         "Office and Business Essentials",
-        "Fitness Equipment",
     ), nullable=False)
 
     subcategory      = db.Column(db.String(100), nullable=True)
@@ -563,12 +562,19 @@ PRODUCT_CATEGORIES = {
 
     "Sports & Fitness Equipment": [
         "Treadmill",
-        "Exercise / Spin Bike",
-        "Adjustable Dumbbells Set",
-        "Multi-station Home Gym",
-        "Table Tennis Table",
-        "Cricket Kit",
-        "Badminton / Sports Net Set"
+        "Exercise Bikes",
+        "Elliptical Trainers",
+        "Cross Trainers",
+        "Rowing Machines",
+        "Multi-Gym Machines",
+        "Weightlifting Machines",
+        "Dumbbells & Weight Sets",
+        "Barbells & Weight Plates",
+        "Kettlebells",
+        "Weight Benches",
+        "Squat Racks & Power Racks",
+        "Fitness Tracker",
+        "Other Fitness & Sports Equipment"
     ],
 
     "Electrical & Power Tools": [
@@ -665,12 +671,6 @@ PRODUCT_CATEGORIES = {
         "Standing Desk",
         "Ergonomic Chair",
         "Whiteboard / Flipchart"
-    ],
-    
-    "Fitness Equipment": [
-        "Treadmill",
-        "Elliptical Trainer",
-        "Exercise Bike"
     ]
 }
 
@@ -697,7 +697,6 @@ CATEGORY_PRICING_FIELDS = {
     "Sports & Fitness Equipment":         ["per_day", "per_month"],
     "Musical Instruments":                ["per_hour", "per_day"],
     "Office and Business Essentials":     ["per_hour", "per_day", "per_month"],
-    "Fitness Equipment":                   ["per_day", "per_month"]
 }
 
 
