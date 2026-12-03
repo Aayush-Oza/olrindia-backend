@@ -203,16 +203,15 @@ class Vendor(db.Model):
         return True, None
 
     def generate_store_slug(self):
-        import re
-        base = (self.name or '').lower()
-        slug = re.sub(r'[^a-z0-9]+', '-', base).strip('-')
-        existing = Vendor.query.filter(
-            Vendor.store_slug == slug,
-            Vendor.id != self.id
-        ).first()
-        if existing:
-            slug = f"{slug}-{self.id}"
-        return slug
+        """Pure random slug — no name/city baked in. Guaranteed unique."""
+        while True:
+            slug = secrets.token_urlsafe(8)[:10]
+            exists = Vendor.query.filter(
+                Vendor.store_slug == slug,
+                Vendor.id != self.id
+            ).first()
+            if not exists:
+                return slug
 
 class VendorVerificationToken(db.Model):
     __tablename__ = "vendor_verification_tokens"
@@ -390,7 +389,8 @@ class Product(db.Model):
 
     @staticmethod
     def generate_share_slug():
-        return secrets.token_urlsafe(6)[:8]
+        """Pure random slug — no category/city baked in."""
+        return secrets.token_urlsafe(8)[:10]
 
     def to_dict(self, include_vendor_badge=False):
         data = {

@@ -396,25 +396,59 @@ def update_profile():
         return jsonify({"success": False, "message": "Vendor not found."}), 404
     suspended = check_suspended(v)
     if suspended: return suspended
-    data = request.get_json()
-    if data.get("name"):    v.name = data["name"].strip()
-    if data.get("mobile"):
-        existing = Vendor.query.filter(Vendor.mobile == data["mobile"].strip(), Vendor.id != v.id).first()
+
+    data = request.get_json() or {}
+
+    # ── name: required, can't be blanked ─────────────────────────────────────
+    if "name" in data:
+        name = (data["name"] or "").strip()
+        if not name:
+            return jsonify({"success": False, "message": "Name is required and cannot be removed."}), 400
+        v.name = name
+
+    # ── mobile: required, can't be blanked ───────────────────────────────────
+    if "mobile" in data:
+        mobile = (data["mobile"] or "").strip()
+        if not mobile:
+            return jsonify({"success": False, "message": "Mobile number is required and cannot be removed."}), 400
+        existing = Vendor.query.filter(
+            Vendor.mobile == mobile, Vendor.id != v.id
+        ).first()
         if existing:
             return jsonify({"success": False, "message": "Mobile already linked to another account."}), 409
-        v.mobile = data["mobile"].strip()
-    if data.get("gst_number"): v.gst_number = data["gst_number"].strip()
+        v.mobile = mobile
+
+    # ── pincode: required, can't be blanked ──────────────────────────────────
     if "pincode" in data:
         pincode = (data["pincode"] or "").strip()
-        if pincode:
-            if not pincode.isdigit() or len(pincode) != 6:
-                return jsonify({"success": False, "message": "Enter a valid 6-digit pincode."}), 400
-            v.pincode = pincode
-        else:
-            v.pincode = None
-    if data.get("area"):  v.area  = data["area"].strip()
-    if data.get("city"):  v.city  = data["city"].strip()
-    if data.get("state"): v.state = data["state"].strip()
+        if not pincode:
+            return jsonify({"success": False, "message": "Pincode is required and cannot be removed."}), 400
+        if not pincode.isdigit() or len(pincode) != 6:
+            return jsonify({"success": False, "message": "Enter a valid 6-digit pincode."}), 400
+        v.pincode = pincode
+
+    # ── city: required, can't be blanked ─────────────────────────────────────
+    if "city" in data:
+        city = (data["city"] or "").strip()
+        if not city:
+            return jsonify({"success": False, "message": "City is required and cannot be removed."}), 400
+        v.city = city
+
+    # ── state: required, can't be blanked ────────────────────────────────────
+    if "state" in data:
+        state = (data["state"] or "").strip()
+        if not state:
+            return jsonify({"success": False, "message": "State is required and cannot be removed."}), 400
+        v.state = state
+
+    # ── area: optional, can be cleared ───────────────────────────────────────
+    if "area" in data:
+        v.area = (data["area"] or "").strip() or None
+
+    # ── gst_number: optional, can be cleared ─────────────────────────────────
+    if "gst_number" in data:
+        v.gst_number = (data["gst_number"] or "").strip() or None
+
     db.session.commit()
     sync_identity_to_conversations('vendor', v.id, v.name, v.profile_photo)
     clear_public_cache()
@@ -649,10 +683,12 @@ def add_product():
 def update_product(product_id):
     vendor_id = _get_vendor_id()
     p = Product.query.filter_by(id=product_id, vendor_id=vendor_id).first()
-    if not p: return jsonify({"success": False, "message": "Product not found."}), 404
+    if not p:
+        return jsonify({"success": False, "message": "Product not found."}), 404
     v = Vendor.query.get(vendor_id)
     suspended = check_suspended(v)
     if suspended: return suspended
+
     data = request.get_json() or {}
 
     def to_float_or_none(val):
@@ -660,23 +696,34 @@ def update_product(product_id):
         try: return float(val)
         except: return None
 
+    # ── listing_type ──────────────────────────────────────────────────────────
     if 'listing_type' in data and data['listing_type'] in ('rent', 'sell'):
         listing_type = data['listing_type']
         p.listing_type = listing_type
     else:
         listing_type = p.listing_type
 
-    if 'name' in data and data['name']:
-        p.name = data['name'].strip()
+    # ── name: required, can't be blanked ─────────────────────────────────────
+    if 'name' in data:
+        name = (data['name'] or '').strip()
+        if not name:
+            return jsonify({"success": False, "message": "Product name is required and cannot be removed."}), 400
+        p.name = name
+
+    # ── description: optional, can be cleared ────────────────────────────────
     if 'description' in data:
-        p.description = data['description'] or None
+        p.description = (data['description'] or '').strip() or None
+
+    # ── category ──────────────────────────────────────────────────────────────
     if 'category' in data and data['category']:
         p.category = data['category']
+
+    # ── subcategory: optional, can be cleared ────────────────────────────────
     if 'subcategory' in data:
         p.subcategory = data['subcategory'] or None
 
-    # ── Location ──────────────────────────────────────────────────────────────
-    pincode = data.get('pincode', '').strip() if data.get('pincode') else ''
+    # ── Location: pincode OR coordinates must always exist ───────────────────
+    pincode = str(data.get('pincode') or '').strip()
     lat_raw = str(data.get('latitude',  '') or '').strip()
     lng_raw = str(data.get('longitude', '') or '').strip()
 
@@ -686,34 +733,39 @@ def update_product(product_id):
     except ValueError:
         latitude = longitude = None
 
-    # Must have at least pincode OR coordinates
-    if not pincode and latitude is None:
-        return jsonify({"success": False, "message": "Please enter your pincode or detect your location."}), 400
+    location_fields_sent = any(k in data for k in ('pincode', 'latitude', 'longitude', 'area', 'city', 'state'))
+    if location_fields_sent:
+        effective_pincode = pincode or p.pincode
+        effective_lat     = latitude if latitude is not None else p.latitude
+        if not effective_pincode and effective_lat is None:
+            return jsonify({"success": False, "message": "Location is required. Provide pincode or coordinates."}), 400
 
-    # Geocode pincode if no coordinates provided
-    if latitude is None and pincode:
-        from utils.geocode import pincode_to_latlong
-        latitude, longitude = pincode_to_latlong(pincode)
-        if latitude is None:
-            return jsonify({"success": False, "message": "Could not resolve location from pincode. Please try detecting your location instead."}), 400
+        if latitude is None and pincode:
+            from utils.geocode import pincode_to_latlong
+            latitude, longitude = pincode_to_latlong(pincode)
+            if latitude is None:
+                return jsonify({"success": False, "message": "Could not resolve location from pincode. Please try detecting your location instead."}), 400
 
-    if 'pincode' in data: p.pincode   = pincode or None
-    if 'area'    in data: p.area      = data['area']    or None
-    if 'city'    in data: p.city      = data['city']    or None
-    if 'state'   in data: p.state     = data['state']   or None
-    if 'latitude'  in data: p.latitude  = latitude
-    if 'longitude' in data: p.longitude = longitude
+        if 'pincode'   in data: p.pincode   = pincode or p.pincode
+        if 'area'      in data: p.area      = (data['area']  or '').strip() or None
+        if 'city'      in data: p.city      = (data['city']  or '').strip() or p.city
+        if 'state'     in data: p.state     = (data['state'] or '').strip() or p.state
+        if 'latitude'  in data: p.latitude  = latitude
+        if 'longitude' in data: p.longitude = longitude
 
+    # ── Rent fields ───────────────────────────────────────────────────────────
     if listing_type == "rent":
-        if 'rent_per_hour'   in data: p.rent_per_hour    = to_float_or_none(data['rent_per_hour'])
-        if 'rent_per_km'     in data: p.rent_per_km      = to_float_or_none(data['rent_per_km'])
-        if 'rent_per_day'    in data: p.rent_per_day     = to_float_or_none(data['rent_per_day'])
-        if 'rent_per_month'  in data: p.rent_per_month   = to_float_or_none(data['rent_per_month'])
+        if 'rent_per_hour'    in data: p.rent_per_hour    = to_float_or_none(data['rent_per_hour'])
+        if 'rent_per_km'      in data: p.rent_per_km      = to_float_or_none(data['rent_per_km'])
+        if 'rent_per_day'     in data: p.rent_per_day     = to_float_or_none(data['rent_per_day'])
+        if 'rent_per_month'   in data: p.rent_per_month   = to_float_or_none(data['rent_per_month'])
         if 'security_deposit' in data: p.security_deposit = to_float_or_none(data['security_deposit'])
-        if not any([p.rent_per_hour, p.rent_per_km, p.rent_per_day, p.rent_per_month]):
-            return jsonify({"success": False, "message": "At least one rent rate is required."}), 400
 
-        # ── Enforce the category's allowed rent rates (CATEGORY_PRICING_FIELDS) ──
+        # At least one rent rate must always remain
+        if not any([p.rent_per_hour, p.rent_per_km, p.rent_per_day, p.rent_per_month]):
+            return jsonify({"success": False, "message": "At least one rent rate is required and cannot be removed."}), 400
+
+        # Enforce category's allowed rent rates
         bad = _disallowed_rent_fields(p.category, {
             "per_hour":  p.rent_per_hour,
             "per_km":    p.rent_per_km,
@@ -724,11 +776,12 @@ def update_product(product_id):
             db.session.rollback()
             return jsonify({"success": False, "message": _disallowed_rates_message(p.category, bad)}), 400
 
+    # ── Sell fields ───────────────────────────────────────────────────────────
     elif listing_type == "sell":
         if 'selling_price' in data:
             sp = to_float_or_none(data['selling_price'])
             if sp is None or sp <= 0:
-                return jsonify({"success": False, "message": "selling_price must be a positive number."}), 400
+                return jsonify({"success": False, "message": "selling_price must be a positive number and cannot be removed."}), 400
             p.selling_price = sp
         if 'condition' in data:
             cond = (data['condition'] or "").strip() or None
@@ -736,15 +789,16 @@ def update_product(product_id):
                 return jsonify({"success": False, "message": f"condition must be one of: {', '.join(ITEM_CONDITIONS)}"}), 400
             p.condition = cond
 
+    # ── Re-activate if admin had flagged ──────────────────────────────────────
     if p.deactivated_by == "admin":
         p.is_active = True
         p.deactivated_by = None
         p.edit_deadline = None
     p.admin_reviewed = False
+
     db.session.commit()
     clear_public_cache()
     return jsonify({"success": True, "message": "Product updated.", "product": p.to_dict()}), 200
-
 
 # ── PRODUCT STATUS ────────────────────────────────────────────────────────────
 @vendor_auth_bp.route("/products/<int:product_id>/status", methods=["PUT"])
@@ -800,16 +854,26 @@ def update_product_image(product_id, slot):
 @limiter.limit("20 per hour")
 @jwt_required()
 def delete_product_image(product_id, slot):
-    if slot < 1 or slot > 5: return jsonify({"success": False, "message": "Slot must be 1-5."}), 400
+    if slot < 1 or slot > 5:
+        return jsonify({"success": False, "message": "Slot must be 1-5."}), 400
     vendor_id = _get_vendor_id()
     p = Product.query.filter_by(id=product_id, vendor_id=vendor_id).first()
-    if not p: return jsonify({"success": False, "message": "Product not found."}), 404
+    if not p:
+        return jsonify({"success": False, "message": "Product not found."}), 404
     v = Vendor.query.get(vendor_id)
     suspended = check_suspended(v)
     if suspended: return suspended
-    old_url = getattr(p, f"image{slot}")
-    if old_url:
-        delete_from_s3(old_url)
+
+    # ── Block deletion of last remaining image ────────────────────────────────
+    slot_url = getattr(p, f"image{slot}")
+    if slot_url and len(p.image_urls()) <= 1:
+        return jsonify({
+            "success": False,
+            "message": "At least one image is required. Upload a new image before removing this one."
+        }), 400
+
+    if slot_url:
+        delete_from_s3(slot_url)
         setattr(p, f"image{slot}", None)
         db.session.commit()
     return jsonify({"success": True, "message": "Image deleted."}), 200
