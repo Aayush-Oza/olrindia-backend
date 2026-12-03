@@ -21,14 +21,12 @@ def slugify(text):
         (text or '').lower().replace('&', 'and')
     ).strip('-')
 
-@seo_bp.route("/product/<string:cat>/<string:city>/<string:slug>", methods=["GET"])
+@seo_bp.route("/product/<string:slug>", methods=["GET"])
 @limiter.limit("60 per minute")
-def product_seo(cat, city, slug):
+def product_seo_simple(slug):
 
-    # Real user - Nginx already serves product.html to them
-    # This route only reached when Nginx passes crawler traffic here
     if not is_crawler(request.headers.get("User-Agent", "")):
-        return redirect(f"/product/{cat}/{city}/{slug}", code=302)
+        return redirect(f"/product/{slug}", code=302)
 
     p = Product.query.filter_by(share_slug=slug, is_active=True).first()
     if not p:
@@ -38,20 +36,27 @@ def product_seo(cat, city, slug):
     if not v or not v.is_active or not v.is_verified:
         return redirect("/")
 
-    clean_url  = f"https://olrindia.com/product/{slugify(p.category)}/{slugify(p.city or 'india')}/{slug}"
-    image      = p.image1 or "https://olrindia.com/assets/og-banner.jpg"
+    clean_url  = f"https://olrindia.com/product/{slug}"
+    images     = p.images if isinstance(p.images, list) else []
+    image      = images[0] if images else "https://olrindia.com/assets/og-banner.jpg"
     city_text  = p.city or "India"
-    price      = (
-        f"₹{p.rent_per_hour}/hour"   if p.rent_per_hour  else
-        f"₹{p.rent_per_day}/day"     if p.rent_per_day   else
-        f"₹{p.rent_per_month}/month" if p.rent_per_month else
-        f"₹{p.rent_per_km}/km"       if p.rent_per_km    else ""
-    )
-    title = f"{p.name} for Rent in {city_text} – OLR India"
+    type_word  = "Sale" if p.listing_type == "sell" else "Rent"
+
+    if p.listing_type == "sell":
+        price = f"₹{p.selling_price}" if p.selling_price else ""
+    else:
+        price = (
+            f"₹{p.rent_per_hour}/hour"   if p.rent_per_hour  else
+            f"₹{p.rent_per_day}/day"     if p.rent_per_day   else
+            f"₹{p.rent_per_month}/month" if p.rent_per_month else
+            f"₹{p.rent_per_km}/km"       if p.rent_per_km    else ""
+        )
+
+    title = f"{p.name} for {type_word} in {city_text} – OLR India"
     desc  = (
         f"{p.description[:140]}… {price} · Available on OLR India."
         if p.description else
-        f"{p.category} for rent in {city_text}. {price} · No middleman. Direct chat with vendor on OLR India."
+        f"{p.category} for {type_word.lower()} in {city_text}. {price} · No middleman. Direct chat with vendor on OLR India."
     )
 
     html = f"""<!DOCTYPE html>
@@ -72,35 +77,12 @@ def product_seo(cat, city, slug):
 <meta property="og:image:height" content="630">
 <meta property="og:url" content="{clean_url}">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:site" content="@olrindia">
 <meta name="twitter:title" content="{title}">
 <meta name="twitter:description" content="{desc}">
 <meta name="twitter:image" content="{image}">
-<script type="application/ld+json">
-{{
-  "@context": "https://schema.org",
-  "@type": "Product",
-  "name": "{p.name}",
-  "description": "{desc}",
-  "image": "{image}",
-  "url": "{clean_url}",
-  "category": "{p.category}",
-  "offers": {{
-    "@type": "Offer",
-    "priceCurrency": "INR",
-    "price": "{p.rent_per_day or p.rent_per_hour or p.rent_per_month or 0}",
-    "availability": "https://schema.org/InStock",
-    "areaServed": "{city_text}",
-    "seller": {{
-      "@type": "Organization",
-      "name": "{v.name}"
-    }}
-  }}
-}}
-</script>
 </head>
 <body>
-<h1>{p.name} for Rent in {city_text}</h1>
+<h1>{p.name} for {type_word} in {city_text}</h1>
 <p>{desc}</p>
 <p>Listed by {v.name} on OLR India.</p>
 <a href="{clean_url}">View full listing</a>
