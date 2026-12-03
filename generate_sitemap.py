@@ -38,7 +38,7 @@ def generate_products():
         cat  = slugify(p.category or '')
         city = slugify(p.city or 'india')
         slug = p.share_slug
-        loc  = f"https://olrindia.com/product/{cat}/{city}/{slug}"
+        loc  = f"https://olrindia.com/product/{slug}"
         urls.append(f"""  <url>
     <loc>{loc}</loc>
     <changefreq>weekly</changefreq>
