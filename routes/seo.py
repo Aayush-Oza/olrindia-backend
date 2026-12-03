@@ -37,7 +37,7 @@ def product_seo_simple(slug):
         return redirect("/")
 
     clean_url  = f"https://olrindia.com/product/{slug}"
-    images     = p.images if isinstance(p.images, list) else []
+    images     = [i for i in [p.image1, getattr(p, 'image2', None), getattr(p, 'image3', None)] if i]
     image      = images[0] if images else "https://olrindia.com/assets/og-banner.jpg"
     city_text  = p.city or "India"
     type_word  = "Sale" if p.listing_type == "sell" else "Rent"
