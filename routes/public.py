@@ -272,9 +272,7 @@ def get_public_products():
 
         result = []
         for p, v in page_rows:
-            d = p.to_dict(include_vendor_badge=True)
-            d["vendor_plan"] = v.effective_plan_name()
-            d["vendor_city"] = v.city
+            d = p.to_dict_card(vendor_plan=v.effective_plan_name())
             d["distance_km"] = round(
                 haversine_km(user_lat, user_lng, float(p.latitude), float(p.longitude)), 1
             )
@@ -295,9 +293,7 @@ def get_public_products():
 
         result = []
         for p, v in page_rows:
-            d = p.to_dict(include_vendor_badge=True)
-            d["vendor_plan"] = v.effective_plan_name()
-            d["vendor_city"] = v.city
+            d = p.to_dict_card(vendor_plan=v.effective_plan_name())
             result.append(d)
 
     response_data = {
@@ -429,7 +425,7 @@ def get_vendor_store(store_slug):
     response_data = {
         "success":      True,
         "vendor":       vendor_data,
-        "products":     [p.to_dict(include_vendor_badge=True) for p in products],
+        "products": [p.to_dict_card(vendor_plan=v.effective_plan_name()) for p in products],
         "page":         page,
         "per_page":     per_page,
         "total":        total,

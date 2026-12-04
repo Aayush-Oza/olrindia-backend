@@ -431,7 +431,38 @@ class Product(db.Model):
             data["vendor_badge"] = self.vendor.badge()
             data["vendor_name"]  = self.vendor.name
         return data
+    
+    def to_dict_card(self, vendor_plan=None):
+        """Lightweight dict for browse grid cards only."""
+        if self.listing_type == "sell":
+            price_val   = str(self.selling_price) if self.selling_price else None
+            price_label = None
+        else:
+            if self.rent_per_day:
+                price_val, price_label = str(self.rent_per_day), "day"
+            elif self.rent_per_hour:
+                price_val, price_label = str(self.rent_per_hour), "hour"
+            elif self.rent_per_km:
+                price_val, price_label = str(self.rent_per_km), "km"
+            elif self.rent_per_month:
+                price_val, price_label = str(self.rent_per_month), "month"
+            else:
+                price_val, price_label = None, None
 
+        return {
+            "id":           self.id,
+            "share_slug":   self.share_slug,
+            "name":         self.name,
+            "image1":       self.image1,
+            "listing_type": self.listing_type or "rent",
+            "category":     self.category,
+            "city":         self.city,
+            "price_val":    price_val,
+            "price_label":  price_label,
+            "vendor_plan":  vendor_plan,
+            "vendor_badge": self.vendor.badge() if self.vendor else None,
+
+        }
 
 class ProductInquiry(db.Model):
     __tablename__ = "product_inquiries"
