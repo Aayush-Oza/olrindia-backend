@@ -175,8 +175,8 @@ def get_users():
     city     = request.args.get("city",   "").strip()
     area     = request.args.get("area",   "").strip()
     state    = request.args.get("state",  "").strip()
-    page     = request.args.get("page", 1, type=int)
-    per_page = 15
+    page     = request.args.get("page",     1,  type=int)
+    per_page = request.args.get("per_page", 20, type=int)
 
     query = User.query
     if search:
@@ -187,14 +187,14 @@ def get_users():
 
     query = query.order_by(User.created_at.desc())
     total = query.count()
-    users = query.all()
+    users = query.offset((page - 1) * per_page).limit(per_page).all()
 
     return jsonify({
         "success":  True,
         "page":     page,
         "per_page": per_page,
         "total":    total,
-        "has_more": (page * per_page) < len(users),
+        "has_more": (page * per_page) < total,
         "users": [
             {
                 "id": u.id, "name": u.name, "email": u.email, "mobile": u.mobile,
@@ -204,7 +204,6 @@ def get_users():
             for u in users
         ]
     }), 200
-
 
 # ── PRODUCTS LIST ────────────────────────────────────────────────────────────
 @admin_auth_bp.route("/products", methods=["GET"])
@@ -282,23 +281,28 @@ def get_vendors():
     state    = request.args.get("state",  "").strip()
     plan     = request.args.get("plan",   "").strip()
     flag     = request.args.get("flag",   "").strip()
-    page     = request.args.get("page", 1, type=int)
-    per_page = 15
+    page     = request.args.get("page",     1,  type=int)
+    per_page = request.args.get("per_page", 15, type=int)
 
     query = Vendor.query
+
     if search:
-        query = query.filter(db.or_(Vendor.name.ilike(f"%{search}%"), Vendor.email.ilike(f"%{search}%")))
+        query = query.filter(db.or_(
+            Vendor.name.ilike(f"%{search}%"),
+            Vendor.email.ilike(f"%{search}%")
+        ))
     if city:  query = query.filter(Vendor.city.ilike(f"%{city}%"))
     if area:  query = query.filter(Vendor.area.ilike(f"%{area}%"))
     if state: query = query.filter(Vendor.state.ilike(f"%{state}%"))
     if plan:  query = query.filter(Vendor.subscription_plan == plan)
-    if flag == "flagged":   query = query.filter(Vendor.strike_count > 0)
+
+    if flag == "flagged":    query = query.filter(Vendor.strike_count > 0)
     elif flag == "suspended": query = query.filter(Vendor.is_active == False)
     elif flag == "active":    query = query.filter(Vendor.is_active == True)
 
     query   = query.order_by(Vendor.created_at.desc())
     total   = query.count()
-    vendors = query.all()
+    vendors = query.offset((page - 1) * per_page).limit(per_page).all()
 
     return jsonify({
         "success":  True,
@@ -308,12 +312,19 @@ def get_vendors():
         "has_more": (page * per_page) < total,
         "vendors": [
             {
-                "id": v.id, "name": v.name, "email": v.email, "mobile": v.mobile,
-                "store_slug": v.store_slug, 
-                "city": v.city, "area": v.area, "state": v.state,
-                "plan": v.subscription_plan, "verified": v.is_verified,
-                "active": v.is_active, "strike_count": v.strike_count,
-                "created_at": v.created_at.strftime("%d %b %Y")
+                "id":           v.id,
+                "name":         v.name,
+                "email":        v.email,
+                "mobile":       v.mobile,
+                "store_slug":   v.store_slug,
+                "city":         v.city,
+                "area":         v.area,
+                "state":        v.state,
+                "plan":         v.subscription_plan,
+                "verified":     v.is_verified,
+                "active":       v.is_active,
+                "strike_count": v.strike_count,
+                "created_at":   v.created_at.strftime("%d %b %Y")
             }
             for v in vendors
         ]
