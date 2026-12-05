@@ -461,7 +461,11 @@ class Product(db.Model):
             "price_label":  price_label,
             "vendor_plan":  vendor_plan,
             "vendor_badge": self.vendor.badge() if self.vendor else None,
-
+            "rent_per_day":   str(self.rent_per_day)   if self.rent_per_day   else None,
+            "rent_per_hour":  str(self.rent_per_hour)  if self.rent_per_hour  else None,
+            "rent_per_km":    str(self.rent_per_km)    if self.rent_per_km    else None,
+            "rent_per_month": str(self.rent_per_month) if self.rent_per_month else None,
+            "selling_price":  str(self.selling_price)  if self.selling_price  else None,
         }
 
 class ProductInquiry(db.Model):
