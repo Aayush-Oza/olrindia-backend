@@ -102,14 +102,40 @@ from models.vendor import Vendor, Product, VendorStrike, ITEM_CONDITIONS
 @limiter.limit("30 per minute")
 @jwt_required()
 def get_stats():
+    now        = datetime.utcnow()
+    month_start = datetime(now.year, now.month, 1)
+
     total_users       = User.query.count()
     total_vendors     = Vendor.query.count()
     total_products    = Product.query.count()
     active_products   = Product.query.filter_by(is_active=True).count()
-    rent_products     = Product.query.filter_by(listing_type="rent").count()
-    sell_products     = Product.query.filter_by(listing_type="sell").count()
+    inactive_products = Product.query.filter_by(is_active=False).count()
+
+    # ── Rent vs Sell ──────────────────────────────────────────────────────────
+    rent_products        = Product.query.filter_by(listing_type="rent").count()
+    sell_products        = Product.query.filter_by(listing_type="sell").count()
+    active_rent_products = Product.query.filter_by(listing_type="rent", is_active=True).count()
+    active_sell_products = Product.query.filter_by(listing_type="sell", is_active=True).count()
+
+    # ── Vendor breakdowns ─────────────────────────────────────────────────────
+    verified_vendors  = Vendor.query.filter_by(is_verified=True).count()
     flagged_vendors   = Vendor.query.filter(Vendor.strike_count > 0).count()
     suspended_vendors = Vendor.query.filter_by(suspended_reason="strikes", is_active=False).count()
+
+    vendors_by_plan = {
+        plan: Vendor.query.filter_by(subscription_plan=plan).count()
+        for plan in ["free", "starter", "growth", "premium",
+                     "starter_yearly", "growth_yearly", "premium_yearly"]
+    }
+
+    # ── Moderation ────────────────────────────────────────────────────────────
+    unreviewed_products    = Product.query.filter_by(admin_reviewed=False).count()
+    admin_removed_products = Product.query.filter_by(deactivated_by="admin").count()
+
+    # ── This month ────────────────────────────────────────────────────────────
+    new_users_this_month    = User.query.filter(User.created_at >= month_start).count()
+    new_vendors_this_month  = Vendor.query.filter(Vendor.created_at >= month_start).count()
+    new_products_this_month = Product.query.filter(Product.created_at >= month_start).count()
 
     return jsonify({
         "success": True,
@@ -118,10 +144,24 @@ def get_stats():
             "total_vendors":     total_vendors,
             "total_products":    total_products,
             "active_products":   active_products,
-            "rent_products":     rent_products,
-            "sell_products":     sell_products,
+            "inactive_products": inactive_products,
+
+            "rent_products":        rent_products,
+            "sell_products":        sell_products,
+            "active_rent_products": active_rent_products,
+            "active_sell_products": active_sell_products,
+
+            "verified_vendors":  verified_vendors,
             "flagged_vendors":   flagged_vendors,
             "suspended_vendors": suspended_vendors,
+            "vendors_by_plan":   vendors_by_plan,
+
+            "unreviewed_products":    unreviewed_products,
+            "admin_removed_products": admin_removed_products,
+
+            "new_users_this_month":    new_users_this_month,
+            "new_vendors_this_month":  new_vendors_this_month,
+            "new_products_this_month": new_products_this_month,
         }
     }), 200
 
@@ -174,9 +214,9 @@ def get_products():
     search       = request.args.get("search",       "").strip()
     status       = request.args.get("status",       "").strip()
     reviewed     = request.args.get("reviewed",     "").strip()
-    listing_type = request.args.get("listing_type", "").strip()   # "rent" | "sell" | ""
-    page         = request.args.get("page", 1, type=int)
-    per_page     = 15
+    listing_type = request.args.get("listing_type", "").strip()
+    page         = request.args.get("page",     1,  type=int)
+    per_page     = request.args.get("per_page", 20, type=int)
 
     query = Product.query.join(Vendor)
 
@@ -199,38 +239,37 @@ def get_products():
     if listing_type in ("rent", "sell"):
         query = query.filter(Product.listing_type == listing_type)
 
-    query = query.order_by(Product.created_at.desc())
+    query    = query.order_by(Product.created_at.desc())
     total    = query.count()
-    products = query.all()
+    products = query.offset((page - 1) * per_page).limit(per_page).all()
 
     return jsonify({
         "success":  True,
         "page":     page,
+        "per_page": per_page,
         "total":    total,
         "has_more": (page * per_page) < total,
         "products": [
             {
-                "id":           p.id,
-                "name":         p.name,
-                "listing_type": p.listing_type,
-                "category":     p.category,
-                "vendor_name":  p.vendor.name,
-                "city":         p.city,
-                "state":        p.state,
-                "image":        p.image1,
-                "active":       p.is_active,
-                "clicks":       p.click_count,
-                "created_at":   p.created_at.strftime("%d %b %Y"),
-                "slug":         p.share_slug,
-                "reviewed":     p.admin_reviewed,
-                # sell-specific for quick admin view
+                "id":            p.id,
+                "name":          p.name,
+                "listing_type":  p.listing_type,
+                "category":      p.category,
+                "vendor_name":   p.vendor.name,
+                "city":          p.city,
+                "state":         p.state,
+                "image":         p.image1,
+                "active":        p.is_active,
+                "clicks":        p.click_count,
+                "created_at":    p.created_at.strftime("%d %b %Y"),
+                "slug":          p.share_slug,
+                "reviewed":      p.admin_reviewed,
                 "selling_price": str(p.selling_price) if p.selling_price else None,
                 "condition":     p.condition,
             }
             for p in products
         ]
     }), 200
-
 
 # ── VENDORS LIST ─────────────────────────────────────────────────────────────
 @admin_auth_bp.route("/vendors", methods=["GET"])
